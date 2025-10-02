@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>AI-Powered Smart Exam Generator</title>
+<style>
+body { font-family: 'Segoe UI', sans-serif; background: #f0f4f8; margin:0; padding:0; display:flex; flex-direction:column; align-items:center; color:#2c3e50;}
+h1 { margin-top:30px; font-size:1.8em; text-align:center;}
+textarea { width:90%; max-width:650px; height:150px; margin:20px 0; padding:12px; border-radius:10px; border:1px solid #ccc; font-size:1em; resize:none; box-shadow:0 2px 5px rgba(0,0,0,0.1);}
+button { padding:12px 25px; margin:10px 5px; border:none; border-radius:8px; font-size:1em; cursor:pointer; color:white; transition:0.3s;}
+#generateBtn { background:#2980b9;} #generateBtn:hover { background:#1f6090;}
+#submitBtn { background:#27ae60;} #submitBtn:hover { background:#1f7a4f;}
+#pdfBtn { background:#8e44ad;} #pdfBtn:hover { background:#6b338d;}
+.question { background:white; margin:15px 0; padding:20px; width:90%; max-width:650px; border-radius:12px; box-shadow:0 4px 10px rgba(0,0,0,0.1); transition:transform 0.2s;}
+.question:hover { transform: translateY(-2px);}
+.option { margin-left:25px; margin-top:8px; font-size:1em;}
+.correct { color:#27ae60; font-weight:bold; margin-top:10px;}
+.incorrect { color:#c0392b; font-weight:bold; margin-top:10px;}
+.score { font-size:1.3em; margin:20px 0; font-weight:bold; color:#34495e;}
+input[type=text] { padding:5px; width:60%; margin-top:10px;}
+</style>
+</head>
+<body>
+<h1>AI-Powered Smart Exam Generator</h1>
+<textarea id="inputText" placeholder="Paste your study notes here..."></textarea><br>
+<button id="generateBtn" onclick="generateExam()">Generate Exam</button>
+<button id="submitBtn" onclick="submitAnswers()" style="display:none;">Submit Answers</button>
+<button id="pdfBtn" onclick="exportPDF()" style="display:none;">Export as PDF</button>
+<div id="output"></div>
+<div id="score"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+// ---------------- AI Logic ----------------
+
+// Extract key concepts
+function extractConcepts(sentence){
+    const stopwords=["the","and","with","from","that","this","which","then","these","about","have","your","been","will","for","are","was","were","has","can","not","but","you","they","their","is","of"];
+    const words=sentence.split(/\s+/).filter(w=>w.length>3 && !stopwords.includes(w.toLowerCase()));
+    return [...new Set(words)];
+}
+
+// Detect cause-effect relationships
+function detectRelations(sentence){
+    const relations=[];
+    const triggers=["leads to","results in","because","due to","causes","affects","influences","therefore"];
+    triggers.forEach(t=>{
+        if(sentence.toLowerCase().includes(t)) relations.push(t);
+    });
+    return relations;
+}
+
+// Generate distractors
+function getDistractors(answer, paragraphWords){
+    let distractors=[];
+    let candidates=paragraphWords.filter(w=>w.toLowerCase()!==answer.toLowerCase());
+    while(distractors.length<3 && candidates.length>0){
+        let idx=Math.floor(Math.random()*candidates.length);
+        let pick=candidates[idx];
+        if(!distractors.includes(pick)) distractors.push(pick);
+        candidates.splice(idx,1);
+    }
+    return distractors;
+}
+
+// Generate expanded questions
+function generateQuestion(sentence, keyword, paragraphWords, relation){
+    const templates=[
+        {type:'MCQ', text:`What is the role of "${keyword}" in: ${sentence}?`},
+        {type:'MCQ', text:`Which statement best describes "${keyword}"?`},
+        {type:'MCQ', text:`"${keyword}" is most closely related to which concept in this context?`},
+        {type:'MCQ', text:`Identify the correct property of "${keyword}".`},
+        {type:'Fill', text:`Fill in the blank: "${sentence.replace(keyword,'_____')}"`},
+        {type:'Fill', text:`"${keyword}" can be defined as __________.`},
+        {type:'Why', text:`Why is "${keyword}" important in this topic?`},
+        {type:'How', text:`How does "${keyword}" affect the system described?`},
+        {type:'Explain', text:`Explain the significance of "${keyword}" in the above context.`},
+        {type:'Application', text:`Give a real-life example where "${keyword}" plays a major role.`}
+    ];
+    if(relation.length>0) templates.push({type:'Application', text:`What would happen if "${keyword}" did not ${relation[0]}?`});
+    
+    // Pick 2 random questions per keyword
+    return templates.sort(()=>Math.random()-0.5).slice(0,2);
+}
+
+let correctAnswers=[];
+
+// Generate exam
+function generateExam(){
+    const text=document.getElementById("inputText").value;
+    const output=document.getElementById("output");
+    output.innerHTML="";
+    document.getElementById("score").innerHTML="";
+    correctAnswers=[];
+    document.getElementById("submitBtn").style.display="none";
+    document.getElementById("pdfBtn").style.display="none";
+
+    if(!text.trim()){ output.innerHTML="<p>Enter some notes!</p>"; return; }
+
+    const sentences=text.split(/[.?!]\s/).filter(s=>s.trim());
+    const paragraphWords=text.split(/\s+/);
+    let questionCount=0;
+
+    sentences.forEach(s=>{
+        const keywords=extractConcepts(s);
+        if(keywords.length===0) return;
+        const relations=detectRelations(s);
+
+        // Allow up to 3 keywords per sentence
+        const numKeywords=Math.min(3,keywords.length);
+
+        for(let i=0;i<numKeywords;i++){
+            const keyword=keywords[i];
+            const qObjs=generateQuestion(s,keyword,paragraphWords,relations);
+            
+            qObjs.forEach(qObj=>{
+                const qDiv=document.createElement("div");
+                qDiv.className="question";
+                qDiv.innerHTML=`<b>Q${questionCount+1}:</b> ${qObj.text}<br>`;
+
+                if(qObj.type==='MCQ'){
+                    let options=getDistractors(keyword,paragraphWords);
+                    options.push(keyword);
+                    options.sort(()=>Math.random()-0.5);
+                    options.forEach((opt,i)=>{
+                        qDiv.innerHTML+=`<div class="option">
+                            <input type="radio" name="q${questionCount}" value="${opt}" id="q${questionCount}_${i}">
+                            <label for="q${questionCount}_${i}">${opt}</label>
+                        </div>`;
+                    });
+                } else {
+                    qDiv.innerHTML+=`<input type="text" id="q${questionCount}_fill">`;
+                }
+
+                correctAnswers.push({q:questionCount,answer:keyword,type:qObj.type});
+                output.appendChild(qDiv);
+                questionCount++;
+            });
+        }
+    });
+
+    if(questionCount>0){
+        document.getElementById("submitBtn").style.display="inline-block";
+        document.getElementById("pdfBtn").style.display="inline-block";
+    }
+}
+
+// Submit answers
+function submitAnswers(){
+    let score=0;
+    correctAnswers.forEach(({q,answer,type})=>{
+        const questionDiv=document.querySelectorAll('.question')[q];
+        if(type==='MCQ'){
+            const selected=document.querySelector(`input[name="q${q}"]:checked`);
+            if(!selected) questionDiv.innerHTML+=`<div class="incorrect">No option selected! Correct: ${answer}</div>`;
+            else if(selected.value===answer){questionDiv.innerHTML+=`<div class="correct">✅ Correct! Answer: ${answer}</div>`; score++;}
+            else questionDiv.innerHTML+=`<div class="incorrect">❌ Incorrect! Correct: ${answer}</div>`;
+            document.querySelectorAll(`input[name="q${q}"]`).forEach(inp=>inp.disabled=true);
+        } else {
+            const val=document.getElementById(`q${q}_fill`).value.trim();
+            if(val.toLowerCase()===answer.toLowerCase()){questionDiv.innerHTML+=`<div class="correct">✅ Correct! Answer: ${answer}</div>`; score++;}
+            else questionDiv.innerHTML+=`<div class="incorrect">❌ Incorrect! Correct: ${answer}</div>`;
+            document.getElementById(`q${q}_fill`).disabled=true;
+        }
+    });
+    document.getElementById("score").innerHTML=`<div class="score">Your score: ${score} / ${correctAnswers.length}</div>`;
+    document.getElementById("submitBtn").style.display="none";
+}
+
+// Export to PDF
+function exportPDF(){
+    const { jsPDF }=window.jspdf;
+    const doc=new jsPDF();
+    let y=10;
+    document.querySelectorAll('.question').forEach(qDiv=>{
+        const text=qDiv.innerText;
+        const lines=doc.splitTextToSize(text,180);
+        doc.text(lines,10,y);
+        y+=lines.length*8+5;
+        if(y>270){doc.addPage(); y=10;}
+    });
+    doc.save('smart_exam.pdf');
+}
+</script>
+</body>
+</html>
